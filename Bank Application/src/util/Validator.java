@@ -10,7 +10,6 @@ public class Validator {
     private static final Pattern NIN_PATTERN = Pattern.compile("^[A-Z0-9]{10}$");
     private static final Pattern EMAIL_PATTERN = Pattern.compile("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
     private static final Pattern PHONE_PATTERN = Pattern.compile("^\\+256[0-9]{9}$");
-    private static final Pattern PIN_PATTERN = Pattern.compile("^[0-9]{4,6}$");
 
     private Validator() {
         // Utility class - prevent instantiation
@@ -47,14 +46,17 @@ public class Validator {
     /**
      * Validates PIN: must be 4-6 digits and not all identical.
      */
-    public static boolean isValidPIN(String s) {
-        if (s == null || !PIN_PATTERN.matcher(s).matches())
+    public static boolean isValidPIN(char[] pin) {
+        if (pin == null || pin.length < 4 || pin.length > 6)
             return false;
-        char first = s.charAt(0);
-        for (int i = 1; i < s.length(); i++) {
-            if (s.charAt(i) != first)
-                return true;
+        char first = pin[0];
+        boolean hasDifferentDigit = false;
+        for (char digit : pin) {
+            if (digit < '0' || digit > '9')
+                return false;
+            if (digit != first)
+                hasDifferentDigit = true;
         }
-        return false;
+        return hasDifferentDigit;
     }
 }
