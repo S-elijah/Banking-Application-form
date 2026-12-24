@@ -9,12 +9,18 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.security.GeneralSecurityException;
+import java.sql.ResultSetMetaData;
+import util.PinHasher;
 
 /**
  * Database helper for managing bank account operations.
  * Handles account number generation and account record persistence.
  */
 public class DatabaseHelper {
+
+    public static final String PIN_STORAGE_TOO_SHORT_PREFIX = "PIN_STORAGE_TOO_SHORT: ";
+    private static final int MIN_PIN_COLUMN_SIZE = 100;
 
     private DatabaseHelper() {
         // Utility class - prevent instantiation
@@ -103,25 +109,75 @@ public class DatabaseHelper {
      * Saves a new account record to the database.
      */
     public static void saveAccount(String accNo, String firstName, String lastName, String nin,
-            String email, String phone, String pin, LocalDate dob,
+            String email, String phone, char[] pin, LocalDate dob,
             String accountType, String branch, double deposit) throws SQLException {
         String sql = "INSERT INTO Accounts (AccountNumber, FirstName, LastName, NIN, Email, Phone, PIN, DOB, AccountType, Branch, OpeningDeposit, CreatedDate) "
                 + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)";
-        try (Connection conn = getConnection();
-                PreparedStatement stmt = conn.prepareStatement(sql)) {
+        if (!util.Validator.isValidPIN(pin))
+            throw new SQLException("Invalid PIN; no record was saved.");
+        try (Connection conn = getConnection()) {
+            int pinColumnSize = ensurePinStorage(conn);
+            final String pinHash;
+            try {
+                pinHash = PinHasher.hash(pin);
+            } catch (GeneralSecurityException e) {
+                throw new SQLException("Secure PIN hashing is unavailable; no record was saved.");
+            }
+            if (pinHash.length() > pinColumnSize) {
+                throw new SQLException(PIN_STORAGE_TOO_SHORT_PREFIX
+                        + "In Access, change Accounts.PIN to Short Text with at least "
+                        + pinHash.length() + " characters. No record was saved.");
+            }
+            try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setString(1, accNo);
             stmt.setString(2, firstName);
             stmt.setString(3, lastName);
             stmt.setString(4, nin);
             stmt.setString(5, email);
             stmt.setString(6, phone);
-            stmt.setString(7, pin);
+            stmt.setString(7, pinHash);
             stmt.setDate(8, Date.valueOf(dob));
             stmt.setString(9, accountType);
             stmt.setString(10, branch);
             stmt.setDouble(11, deposit);
             stmt.setDate(12, Date.valueOf(LocalDate.now()));
             stmt.executeUpdate();
+            }
+        }
+    }
+
+    /** Preflight before allocating an account number; only reads schema metadata. */
+    public static void validatePinStorage() throws SQLException {
+        try (Connection conn = getConnection()) {
+            ensurePinStorage(conn);
+        }
+    }
+
+    /** Reads only metadata; an unknown or undersized field fails closed with guidance. */
+    private static int ensurePinStorage(Connection conn) throws SQLException {
+        final int size;
+        try {
+            size = getPinColumnSize(conn);
+        } catch (SQLException e) {
+            throw new SQLException(PIN_STORAGE_TOO_SHORT_PREFIX
+                    + "Could not inspect Accounts.PIN. Ensure the Accounts table has a PIN Short Text field "
+                    + "with at least " + MIN_PIN_COLUMN_SIZE + " characters. No record was saved.");
+        }
+        if (size < MIN_PIN_COLUMN_SIZE) {
+            throw new SQLException(PIN_STORAGE_TOO_SHORT_PREFIX
+                    + "In Access, change Accounts.PIN to Short Text with at least "
+                    + MIN_PIN_COLUMN_SIZE + " characters. No record was saved.");
+        }
+        return size;
+    }
+
+    private static int getPinColumnSize(Connection conn) throws SQLException {
+        try (PreparedStatement stmt = conn.prepareStatement("SELECT PIN FROM Accounts WHERE 1=0");
+                ResultSet rs = stmt.executeQuery()) {
+            ResultSetMetaData metadata = rs.getMetaData();
+            if (metadata == null || metadata.getColumnCount() != 1)
+                return 0;
+            return metadata.getColumnDisplaySize(1);
         }
     }
 }
