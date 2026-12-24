@@ -13,7 +13,8 @@ import java.util.*;
 public class BankForm extends JFrame {
     // Input fields
     private JTextField firstNameField, lastNameField, ninField, emailField, confirmEmailField;
-    private JTextField phoneField, pinField, confirmPinField, depositField;
+    private JTextField phoneField, depositField;
+    private JPasswordField pinField, confirmPinField;
     private JComboBox<String> yearBox, monthBox, dayBox;
     private JComboBox<String> accountTypeBox, branchBox;
     private JTextArea summaryArea;
@@ -69,9 +70,9 @@ public class BankForm extends JFrame {
         // Phone
         addRow(formPanel, gbc, "Phone (+256):", phoneField = new JTextField(16), row++);
         // PIN
-        addRow(formPanel, gbc, "PIN:", pinField = new JTextField(6), row++);
+        addRow(formPanel, gbc, "PIN:", pinField = new JPasswordField(6), row++);
         // Confirm PIN
-        addRow(formPanel, gbc, "Confirm PIN:", confirmPinField = new JTextField(6), row++);
+        addRow(formPanel, gbc, "Confirm PIN:", confirmPinField = new JPasswordField(6), row++);
 
         // DOB combo boxes
         JPanel dobPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
@@ -202,6 +203,19 @@ public class BankForm extends JFrame {
     }
 
     private void handleSubmit() {
+        char[] pin = pinField.getPassword();
+        char[] confirmPin = confirmPinField.getPassword();
+        try {
+            handleSubmit(pin, confirmPin);
+        } finally {
+            Arrays.fill(pin, '\0');
+            Arrays.fill(confirmPin, '\0');
+            pinField.setText("");
+            confirmPinField.setText("");
+        }
+    }
+
+    private void handleSubmit(char[] pin, char[] confirmPin) {
         // Clear previous error labels
         errorLabels.values().forEach(l -> l.setText(""));
         // Reset borders (we'll set red border for fields with errors later)
@@ -214,8 +228,6 @@ public class BankForm extends JFrame {
         String email = emailField.getText().trim();
         String confirmEmail = confirmEmailField.getText().trim();
         String phone = phoneField.getText().trim();
-        String pin = pinField.getText().trim();
-        String confirmPin = confirmPinField.getText().trim();
         String depositStr = depositField.getText().trim();
 
         // DOB
@@ -226,10 +238,11 @@ public class BankForm extends JFrame {
 
         String accountType = (String) accountTypeBox.getSelectedItem();
         String branch = (String) branchBox.getSelectedItem();
-        double deposit = 0;
+        double deposit = Double.NaN;
         try {
             deposit = Double.parseDouble(depositStr);
         } catch (NumberFormatException ignored) {
+            // Invalid or empty amount is reported below.
         }
 
         // Validation
@@ -256,7 +269,7 @@ public class BankForm extends JFrame {
         if (!Validator.isValidPIN(pin)) {
             fieldErrors.put("PIN:", "4-6 digits, not all identical.");
         }
-        if (!pin.equals(confirmPin)) {
+        if (!Arrays.equals(pin, confirmPin)) {
             fieldErrors.put("Confirm PIN:", "Must match PIN.");
         }
 
@@ -276,8 +289,10 @@ public class BankForm extends JFrame {
             fieldErrors.put("Branch:", "Select a branch.");
         }
 
-        // Deposit minimum
-        if (accountType != null && accountMap.containsKey(accountType)) {
+        // Reject malformed, negative, NaN, or infinite amounts before minimum checks.
+        if (!Double.isFinite(deposit) || deposit < 0) {
+            fieldErrors.put("Opening Deposit (UGX):", "Enter a finite, non-negative amount.");
+        } else if (accountType != null && accountMap.containsKey(accountType)) {
             double min = accountMap.get(accountType).minimumDeposit();
             if (deposit < min) {
                 fieldErrors.put("Opening Deposit (UGX):", "Minimum " + min + " for " + accountType + ".");
@@ -303,6 +318,7 @@ public class BankForm extends JFrame {
 
         // All valid – save
         try {
+            DatabaseHelper.validatePinStorage();
             int currentYear = Year.now().getValue();
             String accNo = DatabaseHelper.generateAccountNumber(branch, currentYear);
             DatabaseHelper.saveAccount(accNo, firstName, lastName, nin, email, phone, pin, dob,
@@ -314,9 +330,15 @@ public class BankForm extends JFrame {
             summaryArea.setText(summary);
             JOptionPane.showMessageDialog(this, "Account created successfully!\n" + summary);
         } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "Database error: " + ex.getMessage(), "Error",
-                    JOptionPane.ERROR_MESSAGE);
-            ex.printStackTrace();
+            // Do not display or log exception text; JDBC errors can include sensitive values.
+            String message = ex.getMessage();
+            if (message != null && message.startsWith(DatabaseHelper.PIN_STORAGE_TOO_SHORT_PREFIX)) {
+                JOptionPane.showMessageDialog(this, message.substring(DatabaseHelper.PIN_STORAGE_TOO_SHORT_PREFIX.length()),
+                        "Database schema needs updating", JOptionPane.ERROR_MESSAGE);
+            } else {
+                JOptionPane.showMessageDialog(this, "Could not save the account. Check the database setup and try again.",
+                        "Error", JOptionPane.ERROR_MESSAGE);
+            }
         }
     }
 
